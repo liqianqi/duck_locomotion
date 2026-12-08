@@ -1,0 +1,592 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="duck_v4_measured_v2">
+  <link name="torso">
+    <visual name="cad_body_back">
+      <origin xyz="2.77555756156e-17 1.38777878078e-17 0" rpy="0 0 -3.14159265359" />
+      <geometry>
+        <mesh filename="meshes/005_BODY_BACK.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.615686_0.811765_0.929412_0.000000_0.000000">
+        <color rgba="0.615686 0.811765 0.929412 1" />
+      </material>
+    </visual>
+    <visual name="cad_body_down">
+      <origin xyz="0 4.382462e-17 0" rpy="0 0 -3.14159265359" />
+      <geometry>
+        <mesh filename="meshes/006_BODY_DOWN.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.647059_0.647059_0.647059_0.000000_0.000000">
+        <color rgba="0.647059 0.647059 0.647059 1" />
+      </material>
+    </visual>
+    <visual name="cad_body_front">
+      <origin xyz="-2.08166817117e-17 -1.38777878078e-17 0" rpy="0 0 -3.14159265359" />
+      <geometry>
+        <mesh filename="meshes/007_BODY_FRONT.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.980392_0.713725_0.003922_0.000000_0.000000">
+        <color rgba="0.980392 0.713726 0.00392157 1" />
+      </material>
+    </visual>
+    <visual name="cad_body_up">
+      <origin xyz="0 0 0" rpy="0 0 3.14159265359" />
+      <geometry>
+        <mesh filename="meshes/008_BODY_UP.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.498039_0.498039_0.498039_0.000000_0.000000">
+        <color rgba="0.498039 0.498039 0.498039 1" />
+      </material>
+    </visual>
+    <visual name="cad_imu_base">
+      <origin xyz="0 -5.20417042793e-18 0" rpy="0 0 3.14159265359" />
+      <geometry>
+        <mesh filename="meshes/009_IMU_BASE.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.231373_0.380392_0.705882_0.000000_0.000000">
+        <color rgba="0.231373 0.380392 0.705882 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs02_l1">
+      <origin xyz="-2.77556e-17 0 0" rpy="0 0 3.14159265359" />
+      <geometry>
+        <mesh filename="meshes/030_RS02_L1.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.301961_0.290196_0.262745_0.000000_0.000000">
+        <color rgba="0.301961 0.290196 0.262745 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs02_r1">
+      <origin xyz="0 0 0" rpy="0 0 3.14159265359" />
+      <geometry>
+        <mesh filename="meshes/034_RS02_R1.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.301961_0.290196_0.262745_0.000000_0.000000">
+        <color rgba="0.301961 0.290196 0.262745 1" />
+      </material>
+    </visual>
+    <visual name="cad_yis320">
+      <origin xyz="4.00000000015e-08 2.38524957207e-18 0" rpy="0 0 3.14159265359" />
+      <geometry>
+        <mesh filename="meshes/042_YIS320.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.615686_0.811765_0.929412_0.000000_0.000000">
+        <color rgba="0.615686 0.811765 0.929412 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="0.000129622169582 1.30424165401e-05 0.0444918260603" rpy="0 0 0" />
+      <mass value="1.40927796585" />
+      <inertia ixx="0.00724296928669" ixy="8.85404394062e-07" ixz="-9.2791654224e-06" iyy="0.00488627521961" iyz="3.47995137918e-07" izz="0.00585486925241" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/torso.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_hip_yaw">
+    <visual name="cad_6704zz_1">
+      <origin xyz="1.79489652308e-10 0.05 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/001__6704ZZ_1.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.647059_0.647059_0.647059_0.000000_0.000000">
+        <color rgba="0.647059 0.647059 0.647059 1" />
+      </material>
+    </visual>
+    <visual name="cad_6706zz">
+      <origin xyz="1.79489600304e-10 0.05 -0.05" rpy="1.22465000001e-16 -4.4408920985e-16 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/003__6706ZZ.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.768627_0.886275_0.952941_0.000000_0.000000">
+        <color rgba="0.768627 0.886275 0.952941 1" />
+      </material>
+    </visual>
+    <visual name="cad_j2_back">
+      <origin xyz="1.79489791086e-10 0.05000004 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/010_J2_BACK.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.917647_0.917647_0.917647_0.000000_0.000000">
+        <color rgba="0.917647 0.917647 0.917647 1" />
+      </material>
+    </visual>
+    <visual name="cad_l1_drv">
+      <origin xyz="1.79489619573e-10 0.05 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/018_L1_DRV.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.972549_0.529412_0.003922_0.000000_0.000000">
+        <color rgba="0.972549 0.529412 0.00392157 1" />
+      </material>
+    </visual>
+    <visual name="cad_l2_back">
+      <origin xyz="1.79489808433e-10 0.05000004 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/019_L2_BACK.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.972549_0.529412_0.003922_0.000000_0.000000">
+        <color rgba="0.972549 0.529412 0.00392157 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs02_l2">
+      <origin xyz="-0.00019999982051 0.0500000400007 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/031_RS02_L2.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.301961_0.290196_0.262745_0.000000_0.000000">
+        <color rgba="0.301961 0.290196 0.262745 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="0.00519787698787 -1.78090132023e-05 -0.0508584335764" rpy="0 0 0" />
+      <mass value="0.456997154472" />
+      <inertia ixx="0.000384970096159" ixy="-5.96360125692e-08" ixz="-2.0378642023e-06" iyy="0.000299826286246" iyz="4.93677362383e-07" izz="0.000235204562329" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/left_hip_yaw.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_hip_roll">
+    <visual name="cad_j2_drv">
+      <origin xyz="0.0180000001795 0.0500000000007 -4.37462060961e-17" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/011_J2_DRV.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.980392_0.713725_0.003922_0.000000_0.000000">
+        <color rgba="0.980392 0.713726 0.00392157 1" />
+      </material>
+    </visual>
+    <visual name="cad_j2_idle">
+      <origin xyz="0.0180000001795 0.0500000000007 6.93889390391e-18" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/012_J2_IDLE.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.768627_0.886275_0.952941_0.000000_0.000000">
+        <color rgba="0.768627 0.886275 0.952941 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="0.0227916052808 -0.026677146771 -5.07520085185e-05" rpy="0 0 0" />
+      <mass value="0.0484769831572" />
+      <inertia ixx="2.99330766101e-05" ixy="1.82901368333e-06" ixz="8.74242490396e-09" iyy="4.19057977568e-05" iyz="-2.48431014957e-08" izz="6.00557180909e-05" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/left_hip_roll.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_thigh">
+    <visual name="cad_j3_mot">
+      <origin xyz="1.79489591235e-10 0.106000000001 -3.74213860961e-17" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/013_J3_MOT.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.972549_0.529412_0.003922_0.000000_0.000000">
+        <color rgba="0.972549 0.529412 0.00392157 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs02_l3">
+      <origin xyz="1.79489620741e-10 0.106000000001 -4.19416060961e-17" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/032_RS02_L3.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.301961_0.290196_0.262745_0.000000_0.000000">
+        <color rgba="0.301961 0.290196 0.262745 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs02_l4">
+      <origin xyz="1.79489617613e-10 0.106000000001 -4.16333634234e-17" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/033_RS02_L4.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.301961_0.290196_0.262745_0.000000_0.000000">
+        <color rgba="0.301961 0.290196 0.262745 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="0.0395285209783 -0.0209178496161 -0.038542283964" rpy="0 0 0" />
+      <mass value="0.880377658797" />
+      <inertia ixx="0.00176057480322" ixy="-1.03462256088e-05" ixz="0.00127320292077" iyy="0.00325521950976" iyz="-2.82171076749e-06" izz="0.00177085172657" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/left_thigh.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_shin">
+    <visual name="cad_6704zz">
+      <origin xyz="-0.0777817998205 0.106000000001 0.0777812" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/000__6704ZZ.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.647059_0.647059_0.647059_0.000000_0.000000">
+        <color rgba="0.647059 0.647059 0.647059 1" />
+      </material>
+    </visual>
+    <visual name="cad_j4_drv">
+      <origin xyz="-0.0777816998205 0.106000000001 0.0777817" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/014_J4_DRV.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.498039_0.498039_0.498039_0.000000_0.000000">
+        <color rgba="0.498039 0.498039 0.498039 1" />
+      </material>
+    </visual>
+    <visual name="cad_j5_back">
+      <origin xyz="-0.0777817998205 0.106000000001 0.0777814" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/015_J5_BACK.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.498039_0.498039_0.498039_0.000000_0.000000">
+        <color rgba="0.498039 0.498039 0.498039 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs05_l5">
+      <origin xyz="-0.0777816998205 0.106000000001 0.0777813" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/038_RS05_L5.stl" scale="1 1 1" />
+      </geometry>
+      <material name="1.000000_1.000000_1.000000_0.000000_0.000000">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="-0.0671480437937 0.0053214849155 -0.0671870349845" rpy="0 0 0" />
+      <mass value="0.317647097785" />
+      <inertia ixx="0.000260090649512" ixy="-1.2658139226e-05" ixz="-0.000135838420445" iyy="0.000394090240412" iyz="-1.27229610438e-05" izz="0.000257722238716" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/left_shin.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_foot">
+    <visual name="cad_j5_drv">
+      <origin xyz="1.79489667616e-10 0.125000000001 0.155563" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/016_J5_DRV.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.231373_0.380392_0.705882_0.000000_0.000000">
+        <color rgba="0.231373 0.380392 0.705882 1" />
+      </material>
+    </visual>
+    <visual name="cad_j5_idle">
+      <origin xyz="1.79489770269e-10 0.125000000001 0.1555634" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/017_J5_IDLE.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.231373_0.380392_0.705882_0.000000_0.000000">
+        <color rgba="0.231373 0.380392 0.705882 1" />
+      </material>
+    </visual>
+    <visual name="cad_shoe">
+      <origin xyz="1.79489770269e-10 0.125000000001 0.155563" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/040_SHOE.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.231373_0.380392_0.705882_0.000000_0.000000">
+        <color rgba="0.231373 0.380392 0.705882 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="-0.0201116445593 0.0217113357039 -0.0292252390998" rpy="0 0 0" />
+      <mass value="0.170321291638" />
+      <inertia ixx="0.000119768965811" ixy="1.85029605399e-06" ixz="-5.26758897325e-06" iyy="0.000214039629279" iyz="2.62385416569e-06" izz="0.000256756257966" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/left_foot.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_hip_yaw">
+    <visual name="cad_6704zz_2">
+      <origin xyz="-1.79489624552e-10 -0.05 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/002__6704ZZ_2.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.647059_0.647059_0.647059_0.000000_0.000000">
+        <color rgba="0.647059 0.647059 0.647059 1" />
+      </material>
+    </visual>
+    <visual name="cad_6706zz_1">
+      <origin xyz="-1.7948967319e-10 -0.05 -0.05" rpy="-1.22465000001e-16 -4.4408920985e-16 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/004__6706ZZ_1.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.768627_0.886275_0.952941_0.000000_0.000000">
+        <color rgba="0.768627 0.886275 0.952941 1" />
+      </material>
+    </visual>
+    <visual name="cad_r1_drv">
+      <origin xyz="-1.79489651492e-10 -0.05 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/020_R1_DRV.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.972549_0.529412_0.003922_0.000000_0.000000">
+        <color rgba="0.972549 0.529412 0.00392157 1" />
+      </material>
+    </visual>
+    <visual name="cad_r2_back">
+      <origin xyz="-1.79489754656e-10 -0.05000004 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/021_R2_BACK.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.972549_0.529412_0.003922_0.000000_0.000000">
+        <color rgba="0.972549 0.529412 0.00392157 1" />
+      </material>
+    </visual>
+    <visual name="cad_r_j2_back">
+      <origin xyz="-1.79489766799e-10 -0.05000004 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/022_R_J2_BACK.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.917647_0.917647_0.917647_0.000000_0.000000">
+        <color rgba="0.917647 0.917647 0.917647 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs02_r2">
+      <origin xyz="-0.00020000017949 -0.0500000399993 -0.05" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/035_RS02_R2.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.301961_0.290196_0.262745_0.000000_0.000000">
+        <color rgba="0.301961 0.290196 0.262745 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="0.00519903140863 1.78115286334e-05 -0.0508485747939" rpy="0 0 0" />
+      <mass value="0.456895632716" />
+      <inertia ixx="0.000384763888852" ixy="5.96572760545e-08" ixz="-2.01445362446e-06" iyy="0.000299617337757" iyz="-4.93595484651e-07" izz="0.000235190396189" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/right_hip_yaw.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_hip_roll">
+    <visual name="cad_r_j2_drv">
+      <origin xyz="0.0179999998205 -0.0499999999993 -4.37476060961e-17" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/023_R_J2_DRV.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.980392_0.713725_0.003922_0.000000_0.000000">
+        <color rgba="0.980392 0.713726 0.00392157 1" />
+      </material>
+    </visual>
+    <visual name="cad_r_j2_idle">
+      <origin xyz="0.0179999998205 -0.0499999999993 6.93889390391e-18" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/024_R_J2_IDLE.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.768627_0.886275_0.952941_0.000000_0.000000">
+        <color rgba="0.768627 0.886275 0.952941 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="0.0227915484399 0.0266771319525 -5.0754403881e-05" rpy="0 0 0" />
+      <mass value="0.0484769513418" />
+      <inertia ixx="2.99330724854e-05" ixy="-1.82898230534e-06" ixz="8.74298583485e-09" iyy="4.19057204336e-05" iyz="2.48411945372e-08" izz="6.00556441041e-05" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/right_hip_roll.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_thigh">
+    <visual name="cad_r_j3_mot">
+      <origin xyz="-1.79489679705e-10 -0.105999999999 -3.74227860961e-17" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/025_R_J3_MOT.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.972549_0.529412_0.003922_0.000000_0.000000">
+        <color rgba="0.972549 0.529412 0.00392157 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs02_r3">
+      <origin xyz="-1.79489651966e-10 -0.105999999999 -4.19430060961e-17" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/036_RS02_R3.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.301961_0.290196_0.262745_0.000000_0.000000">
+        <color rgba="0.301961 0.290196 0.262745 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs02_r4">
+      <origin xyz="-1.79489659247e-10 -0.105999999999 -4.16333634234e-17" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/037_RS02_R4.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.301961_0.290196_0.262745_0.000000_0.000000">
+        <color rgba="0.301961 0.290196 0.262745 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="0.0395285239104 0.020917849747 -0.0385422861143" rpy="0 0 0" />
+      <mass value="0.880377639894" />
+      <inertia ixx="0.00176057475194" ixy="1.03462670185e-05" ixz="0.00127320282148" iyy="0.00325521938492" iyz="2.82166274534e-06" izz="0.00177085163383" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/right_thigh.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_shin">
+    <visual name="cad_r_j4_back">
+      <origin xyz="-0.0777818001795 -0.105999999999 0.0777814" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/026_R_J4_BACK.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.498039_0.498039_0.498039_0.000000_0.000000">
+        <color rgba="0.498039 0.498039 0.498039 1" />
+      </material>
+    </visual>
+    <visual name="cad_r_j4_drv">
+      <origin xyz="-0.0777817001795 -0.105999999999 0.0777817" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/027_R_J4_DRV.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.498039_0.498039_0.498039_0.000000_0.000000">
+        <color rgba="0.498039 0.498039 0.498039 1" />
+      </material>
+    </visual>
+    <visual name="cad_rs05_r5">
+      <origin xyz="-0.0777817001795 -0.105999999999 0.0777813" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/039_RS05_R5.stl" scale="1 1 1" />
+      </geometry>
+      <material name="1.000000_1.000000_1.000000_0.000000_0.000000">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="-0.0671494250224 -0.0047963014394 -0.0671890778356" rpy="0 0 0" />
+      <mass value="0.308896009736" />
+      <inertia ixx="0.000249584062389" ixy="1.41075942538e-05" ixz="-0.000131919218145" iyy="0.000383804012637" iyz="1.4160947813e-05" izz="0.000247269116666" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/right_shin.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_foot">
+    <visual name="cad_r_j5_drv">
+      <origin xyz="-1.79489743943e-10 -0.124999999999 0.155563" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/028_R_J5_DRV.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.231373_0.380392_0.705882_0.000000_0.000000">
+        <color rgba="0.231373 0.380392 0.705882 1" />
+      </material>
+    </visual>
+    <visual name="cad_r_j5_idle">
+      <origin xyz="-1.7948963843e-10 -0.124999999999 0.1555634" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/029_R_J5_IDLE.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.231373_0.380392_0.705882_0.000000_0.000000">
+        <color rgba="0.231373 0.380392 0.705882 1" />
+      </material>
+    </visual>
+    <visual name="cad_shoe_1">
+      <origin xyz="-1.79489645369e-10 -0.124999999999 0.155563" rpy="0 0 -3.58979302984e-09" />
+      <geometry>
+        <mesh filename="meshes/041_SHOE_1.stl" scale="1 1 1" />
+      </geometry>
+      <material name="0.231373_0.380392_0.705882_0.000000_0.000000">
+        <color rgba="0.231373 0.380392 0.705882 1" />
+      </material>
+    </visual>
+    <inertial>
+      <origin xyz="-0.0200670527466 -0.021944824572 -0.0290987414524" rpy="0 0 0" />
+      <mass value="0.171695615478" />
+      <inertia ixx="0.000121382019059" ixy="-1.48081980862e-06" ixz="-5.38883727921e-06" iyy="0.000215156795347" iyz="-1.99403558949e-06" izz="0.000258802467713" />
+    </inertial>
+    <collision>
+      <geometry>
+        <mesh filename="collision_hulls/right_foot.obj" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="dof_l1_joint_inv" type="revolute">
+    <origin xyz="-0.00000000 0.05000000 0.05000000" rpy="0.00000000 -0.00000000 -3.14159265" />
+    <parent link="torso" />
+    <child link="left_hip_yaw" />
+    <axis xyz="0.000000 0.000000 -1.000000" />
+    <limit lower="-0.349066" upper="0.349066" effort="17" velocity="33" />
+  </joint>
+  <joint name="dof_l2_joint_inv" type="revolute">
+    <origin xyz="-0.01820000 0.00000000 -0.05000000" rpy="-0.00000000 0.00000000 -0.00000000" />
+    <parent link="left_hip_yaw" />
+    <child link="left_hip_roll" />
+    <axis xyz="-1.000000 0.000000 0.000000" />
+    <limit lower="-0.349066" upper="0.349066" effort="17" velocity="33" />
+  </joint>
+  <joint name="dof_l3_joint" type="revolute">
+    <origin xyz="0.01800000 -0.05600000 -0.00000000" rpy="-0.00000000 -0.00000000 -0.00000000" />
+    <parent link="left_hip_roll" />
+    <child link="left_thigh" />
+    <axis xyz="0.000000 1.000000 0.000000" />
+    <limit lower="-0.785398" upper="0.785398" effort="17" velocity="33" />
+  </joint>
+  <joint name="dof_l4_joint_inv" type="revolute">
+    <origin xyz="0.07778170 0.00000000 -0.07778170" rpy="-0.00000000 -0.00000000 -0.00000000" />
+    <parent link="left_thigh" />
+    <child link="left_shin" />
+    <axis xyz="0.000000 1.000000 0.000000" />
+    <limit lower="-1.0472" upper="1.0472" effort="17" velocity="33" />
+  </joint>
+  <joint name="dof_l5_joint_inv" type="revolute">
+    <origin xyz="-0.07778170 -0.01900000 -0.07778170" rpy="-0.00000000 -0.00000000 -0.00000000" />
+    <parent link="left_shin" />
+    <child link="left_foot" />
+    <axis xyz="0.000000 -1.000000 0.000000" />
+    <limit lower="-1.5708" upper="0.610865" effort="5.5" velocity="33" />
+  </joint>
+  <joint name="dof_r1_joint_inv" type="revolute">
+    <origin xyz="-0.00000000 -0.05000000 0.05000000" rpy="0.00000000 -0.00000000 -3.14159265" />
+    <parent link="torso" />
+    <child link="right_hip_yaw" />
+    <axis xyz="0.000000 0.000000 -1.000000" />
+    <limit lower="-0.349066" upper="0.349066" effort="17" velocity="33" />
+  </joint>
+  <joint name="dof_r2_joint_inv" type="revolute">
+    <origin xyz="-0.01820000 0.00000000 -0.05000000" rpy="0.00000000 -0.00000000 0.00000000" />
+    <parent link="right_hip_yaw" />
+    <child link="right_hip_roll" />
+    <axis xyz="-1.000000 0.000000 0.000000" />
+    <limit lower="-0.349066" upper="0.349066" effort="17" velocity="33" />
+  </joint>
+  <joint name="dof_r3_joint" type="revolute">
+    <origin xyz="0.01800000 0.05600000 -0.00000000" rpy="0.00000000 -0.00000000 0.00000000" />
+    <parent link="right_hip_roll" />
+    <child link="right_thigh" />
+    <axis xyz="0.000000 -1.000000 0.000000" />
+    <limit lower="-0.785398" upper="0.785398" effort="17" velocity="33" />
+  </joint>
+  <joint name="dof_r4_joint_inv" type="revolute">
+    <origin xyz="0.07778170 0.00000000 -0.07778170" rpy="0.00000000 -0.00000000 0.00000000" />
+    <parent link="right_thigh" />
+    <child link="right_shin" />
+    <axis xyz="0.000000 -1.000000 0.000000" />
+    <limit lower="-1.0472" upper="1.0472" effort="17" velocity="33" />
+  </joint>
+  <joint name="dof_r5_joint_inv" type="revolute">
+    <origin xyz="-0.07778170 0.01900000 -0.07778170" rpy="-0.00000000 0.00000000 0.00000000" />
+    <parent link="right_shin" />
+    <child link="right_foot" />
+    <axis xyz="0.000000 1.000000 0.000000" />
+    <limit lower="-0.610865" upper="1.5708" effort="5.5" velocity="33" />
+  </joint>
+</robot>
