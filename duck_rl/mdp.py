@@ -5,7 +5,7 @@
      (LEFT_SOLE_OFFSET / RIGHT_SOLE_OFFSET) 计算世界坐标,避免把零位 50 mm 踝高误判为抬脚;
   2. 5-DoF 腿无踝横滚关节,侧向重心转移必然引起脚掌横滚倾斜,故脚底姿态惩罚仅约束矢状面俯仰
      (pitch),不惩罚横滚 (roll);
-  3. 移动门控同时包含线速度 (cmd_threshold=0.05) 与偏航角速度 (ang_threshold=0.15),确保原地左/右转时
+  3. 移动门控同时包含线速度与偏航角速度,确保原地左/右转时
      步态奖励正常激活、站立锁定自动释放。
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from functools import lru_cache
 
 import torch
 
@@ -20,17 +21,18 @@ from isaaclab.assets import Articulation
 from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.managers import ManagerTermBase, ObservationTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.sensors import ContactSensor
-from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
+from isaaclab.utils.math import quat_apply, quat_apply_inverse, wrap_to_pi, yaw_quat
 
+from .command_limits import LINEAR_DEADBAND, YAW_DEADBAND
 from .duck_cfg import DUCK_JOINTS, LEFT_SOLE_OFFSET, RIGHT_SOLE_OFFSET
-from .reference_gait import compute_bdx_reference_gait
+from .reference_gait import compute_bdx_reference_gait, gait_amplitude, swing_lift_profile
 
 
 def _cmd_moving(
     env: ManagerBasedRLEnv,
     command_name: str,
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> torch.Tensor:
     """判定当前指令是否要求移动(前进 或 左/右转向)。"""
     cmd = env.command_manager.get_command(command_name)
@@ -42,7 +44,7 @@ def _cmd_moving(
 def _cmd_moving_linear(
     env: ManagerBasedRLEnv,
     command_name: str,
-    cmd_threshold: float = 0.05,
+    cmd_threshold: float = LINEAR_DEADBAND,
 ) -> torch.Tensor:
     """仅线速度移动门控(用于跨步 overstep 等只在有平移方向时有意义的项)。"""
     cmd = env.command_manager.get_command(command_name)
@@ -66,8 +68,7 @@ def swing_height_profile(
 ) -> torch.Tensor:
     """左右脚的归一化抬脚曲线，起落脚时高度和速度均为零。"""
     phase = torch.stack(_leg_phase(env, period, offset), dim=1)
-    swing_progress = ((phase - stance_ratio) / (1.0 - stance_ratio)).clamp(0.0, 1.0)
-    return torch.sin(math.pi * swing_progress).square()
+    return swing_lift_profile((phase - stance_ratio) / (1.0 - stance_ratio))
 
 
 def gait_phase(
@@ -75,8 +76,8 @@ def gait_phase(
     period: float = 0.60,
     offset: float = 0.5,
     command_name: str = "base_velocity",
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> torch.Tensor:
     """运动时提供相位 (sin, cos),站立时置零,避免持续时钟诱发周期性摆动。"""
     left, _ = _leg_phase(env, period, offset)
@@ -279,6 +280,10 @@ def get_substep_sensor_buffer(env: ManagerBasedRLEnv) -> SubstepSensorRingBuffer
 
 def update_substep_sensor_buffer(env: ManagerBasedRLEnv, before_sim_step: bool = True) -> None:
     get_substep_sensor_buffer(env).push_if_needed(before_sim_step=before_sim_step)
+    landing = getattr(env, "_duck_landing_impact", None)
+    if before_sim_step and landing is not None:
+        # Isaac Lab increments the physics counter just before applying the actions.
+        landing.record_sample((env._sim_step_counter - 1) % env.cfg.decimation)
 
 
 class delayed_imu_ang_vel(ManagerTermBase):
@@ -415,8 +420,8 @@ def feet_air_time_duck(
     sensor_cfg: SceneEntityCfg,
     command_name: str = "base_velocity",
     threshold: float = 0.22,
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> torch.Tensor:
     """单脚支撑期奖励(支持前进与原地转向)。"""
     contact = _contact_sensor(env, sensor_cfg)
@@ -438,8 +443,8 @@ def feet_gait_contact(
     period: float = 0.60,
     offset: float = 0.5,
     stance_ratio: float = 0.58,
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
     transition_margin: float = 0.05,
 ) -> torch.Tensor:
     """密集相位触地奖励:左右脚按反相周期交替支撑/摆动,起落脚边界留出柔和过渡窗消除阶跃抽动。"""
@@ -462,13 +467,22 @@ def feet_gait_contact(
 
 
 
-def _sole_lowest_z(asset: Articulation, foot_body_ids: list[int], half_len: float = 0.060) -> torch.Tensor:
+@lru_cache(maxsize=8)
+def _sole_geometry(device: torch.device, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    offsets = torch.tensor([LEFT_SOLE_OFFSET, RIGHT_SOLE_OFFSET], device=device, dtype=dtype)
+    world_up = torch.tensor([0.0, 0.0, 1.0], device=device, dtype=dtype)
+    return offsets, world_up
+
+
+def _sole_lowest_z(
+    asset: Articulation, foot_body_ids: list[int] | torch.Tensor, half_len: float = 0.060
+) -> torch.Tensor:
     """用 CAD 平底轮廓的外接矩形估计最低世界 z，同时考虑俯仰和横滚。"""
-    pos = asset.data.body_pos_w[:, foot_body_ids]
-    quat = asset.data.body_quat_w[:, foot_body_ids]
-    up = pos.new_tensor([0.0, 0.0, 1.0]).expand_as(pos)
+    pose = asset.data.body_link_pose_w[:, foot_body_ids]
+    pos, quat = pose[..., :3], pose[..., 3:]
+    offsets, world_up = _sole_geometry(pos.device, pos.dtype)
+    up = world_up.expand_as(pos)
     up_local = quat_apply_inverse(quat.reshape(-1, 4), up.reshape(-1, 3)).reshape_as(pos)
-    offsets = pos.new_tensor([LEFT_SOLE_OFFSET, RIGHT_SOLE_OFFSET])
     center_z = pos[..., 2] + (offsets * up_local).sum(dim=-1)
     # 实测版鞋底平面长 0.120 m、宽 0.055 m，四角各有约 1 mm 倒角。
     return center_z - half_len * up_local[..., 0].abs() - 0.0275 * up_local[..., 1].abs()
@@ -485,7 +499,8 @@ def phase_sole_height_l2(
 ) -> torch.Tensor:
     """在支撑期贴地、摆动中点达到目标净空，按支撑脚基准计算相对净空以抑制单腿蹬直撑杆跳。"""
     robot: Articulation = env.scene[asset_cfg.name]
-    target = target_height * swing_height_profile(env, period, stance_ratio, offset)
+    amplitude = gait_amplitude(env.command_manager.get_command(command_name))[:, None]
+    target = target_height * amplitude * swing_height_profile(env, period, stance_ratio, offset)
     raw_h = _sole_lowest_z(robot, asset_cfg.body_ids) - env.scene.env_origins[:, 2:3]
     # 扣除两脚最低点的抬升（离地弹跳或过度蹬高），防止靠把躯干顶高凑世界系 z
     stance_floor = torch.clamp(raw_h.amin(dim=1, keepdim=True), min=0.0)
@@ -509,7 +524,8 @@ def mid_swing_clearance(
     torso_z = robot.data.root_pos_w[:, 2:3] - env.scene.env_origins[:, 2:3]
     vault_excess = torch.clamp(torso_z - 0.210, min=0.0)
     height = (raw_h - vault_excess).clamp_min(0.0)
-    attained = torch.minimum(height / target_height, profile)
+    amplitude = gait_amplitude(env.command_manager.get_command(command_name))[:, None]
+    attained = torch.minimum(height / target_height, amplitude * profile)
     return (profile.square() * attained).sum(dim=1) * _cmd_moving(env, command_name)
 
 
@@ -522,8 +538,8 @@ def swing_sole_clearance(
     stance_ratio: float = 0.58,
     period: float = 0.60,
     offset: float = 0.5,
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> torch.Tensor:
     """摆动脚鞋底离地高度的**硬性缺口惩罚**。
 
@@ -573,21 +589,19 @@ def swing_foot_drag(
     period: float = 0.56,
     offset: float = 0.5,
     margin: float = 0.11,
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
+    reference_height: float = 0.036,
 ) -> torch.Tensor:
-    """摆动中段 [stance_ratio+margin, 1-margin] 鞋底最低角低于 min_height 的擦地强惩罚。
-
-    仅在摆动中段 50% 核心窗口生效，起落脚两端完全为零（不诱发阶跃抽动），
-    同时严禁直行或原地转向时任一脚偷懒贴地旋转。
-    """
+    """摆动中段惩罚擦地，要求的净空不高于该相位参考轨迹的净空。"""
     asset: Articulation = env.scene[asset_cfg.name]
-    left, right = _leg_phase(env, period, offset)
-    mid_l = (left >= stance_ratio + margin) & (left <= 1.0 - margin)
-    mid_r = (right >= stance_ratio + margin) & (right <= 1.0 - margin)
-    mid_swing = torch.stack([mid_l, mid_r], dim=1).float()
+    phase = torch.stack(_leg_phase(env, period, offset), dim=1)
+    mid_swing = (phase >= stance_ratio + margin) & (phase <= 1.0 - margin)
+    profile = swing_lift_profile((phase - stance_ratio) / (1.0 - stance_ratio))
+    amplitude = gait_amplitude(env.command_manager.get_command(command_name))[:, None]
+    clearance = amplitude * (reference_height * profile).clamp(max=min_height)
     sole_z = _sole_lowest_z(asset, list(asset_cfg.body_ids)) - env.scene.env_origins[:, 2:3]
-    deficit = torch.clamp(min_height - sole_z, min=0.0)
+    deficit = torch.clamp(clearance - sole_z, min=0.0)
     reward = torch.sum(deficit * mid_swing, dim=1)
     return reward * _cmd_moving(env, command_name, cmd_threshold, ang_threshold).float()
 
@@ -640,34 +654,58 @@ def weighted_action_rate_l2(
     return torch.sum(w * torch.square(diff), dim=1)
 
 
-def foot_landing_impact_l2(
-    env: ManagerBasedRLEnv,
-    sensor_cfg: SceneEntityCfg,
-    asset_cfg: SceneEntityCfg,
-    near_ground_m: float = 0.010,
-    free_speed_m_s: float = 0.15,
-    force_thresh_n: float = 65.0,
-) -> torch.Tensor:
-    """高抬腿轻柔落地缓冲惩罚，抑制实机硬剁地引起的 -15.7 Nm 膝冲击与 IMU 陀螺仪震荡。
+class foot_landing_impact_l2(ManagerTermBase):
+    """按物理步测量平地上鞋底的接近速度和初次承重时的垂向冲击。"""
 
-    仅在鞋底最低角距地面 < 10 mm 贴地瞬间约束过快下砸速度，并惩罚 10 个 2ms 物理子步内超过
-    1.75 倍体重 (65 N) 的垂向地面冲击峰值力，对摆动中段 4 cm 高抬腿高度完全零压制。
-    """
-    asset: Articulation = env.scene[asset_cfg.name]
-    foot_ids = list(asset_cfg.body_ids)
-    sole_z = _sole_lowest_z(asset, foot_ids) - env.scene.env_origins[:, 2:3]
-    proximity = torch.clamp(1.0 - sole_z / near_ground_m, min=0.0, max=1.0).square()
-    foot_vz = asset.data.body_lin_vel_w[:, foot_ids, 2]
-    down_excess = torch.clamp(-foot_vz - free_speed_m_s, min=0.0)
-    vel_cost = torch.sum(proximity * torch.square(down_excess), dim=1)
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        asset_cfg = cfg.params["asset_cfg"]
+        sensor_cfg = cfg.params["sensor_cfg"]
+        self._asset = env.scene[asset_cfg.name]
+        self._feet = torch.as_tensor(asset_cfg.body_ids, device=env.device, dtype=torch.long)
+        self._sensor = _contact_sensor(env, sensor_cfg)
+        self._sensor_feet = torch.as_tensor(sensor_cfg.body_ids, device=env.device, dtype=torch.long)
+        # N 个物理步有 N+1 个端点。每拍重写所有列，异步 reset 不跨回合做差分。
+        shape = (env.num_envs, env.cfg.decimation + 1, len(self._feet))
+        self.height = torch.zeros(shape, device=env.device)
+        self.contact_time = torch.zeros_like(self.height)
+        self.vertical_force = torch.zeros_like(self.height)
+        env._duck_landing_impact = self
 
-    contact = _contact_sensor(env, sensor_cfg)
-    if contact.data.net_forces_w_history is not None:
-        peak_fz = contact.data.net_forces_w_history[:, :, sensor_cfg.body_ids, 2].amax(dim=1)
-    else:
-        peak_fz = contact.data.net_forces_w[:, sensor_cfg.body_ids, 2]
-    force_cost = torch.sum(torch.square(torch.clamp((peak_fz - force_thresh_n) / 40.0, min=0.0)), dim=1)
-    return vel_cost + 0.25 * force_cost
+    def record_sample(self, index: int) -> None:
+        self.height[:, index] = _sole_lowest_z(self._asset, self._feet) - self._env.scene.env_origins[:, 2:3]
+        sensor = self._sensor.data
+        self.contact_time[:, index] = sensor.current_contact_time[:, self._sensor_feet]
+        self.vertical_force[:, index] = sensor.net_forces_w[:, self._sensor_feet, 2]
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        sensor_cfg: SceneEntityCfg,
+        asset_cfg: SceneEntityCfg,
+        near_ground_m: float = 0.020,
+        free_speed_m_s: float = 0.060,
+        braking_accel_m_s2: float = 9.0,
+        force_thresh_n: float = 60.0,
+        touchdown_window_s: float = 0.030,
+    ) -> torch.Tensor:
+        self.record_sample(env.cfg.decimation)
+        # 实测鞋底最低角离地间隙的导数包含脚掌俯仰与横滚的贡献。
+        clearance = self.height[:, 1:].clamp_min(0.0)
+        approach_speed = -self.height.diff(dim=1) / env.physics_dt
+        # v² <= v_touch² + 2 a h：接近地面时逐渐收紧允许的下降速度。
+        speed_limit = torch.sqrt(free_speed_m_s**2 + 2.0 * braking_accel_m_s2 * clearance)
+        proximity = (1.0 - clearance / near_ground_m).clamp_min(0.0)
+        before_touchdown = self.contact_time[:, :-1] == 0
+        speed_excess = (approach_speed - speed_limit).clamp_min(0.0) / 0.20
+        speed_cost = (before_touchdown * proximity * speed_excess.square()).amax(dim=1)
+
+        # 覆盖接触后的压缩过程，也能捕获一次策略拍内触地又弹开的冲击峰值。
+        age = self.contact_time[:, 1:]
+        loading = (age > 0.0) & (age <= touchdown_window_s + 1e-6)
+        peak_force = (loading * self.vertical_force[:, 1:]).amax(dim=1)
+        force_cost = ((peak_force - force_thresh_n).clamp_min(0.0) / 40.0).square()
+        return (speed_cost + 0.5 * force_cost).sum(dim=1)
 
 
 
@@ -679,8 +717,8 @@ def swing_foot_low(
     stance_ratio: float = 0.58,
     period: float = 0.60,
     offset: float = 0.5,
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> torch.Tensor:
     """摆动相鞋底最低点 < min_height 直接终止 (硬约束, 防止拖地走)。
 
@@ -736,7 +774,7 @@ def _horizontal_velocity(asset: Articulation) -> torch.Tensor:
 def forward_progress(
     env: ManagerBasedRLEnv,
     command_name: str = "base_velocity",
-    cmd_threshold: float = 0.05,
+    cmd_threshold: float = LINEAR_DEADBAND,
 ) -> torch.Tensor:
     """沿目标平移方向的速度线性奖励(封顶于指令速度),消除 exp 奖励在远端梯度消失。"""
     asset: Articulation = env.scene["robot"]
@@ -749,15 +787,97 @@ def forward_progress(
     return reward * _cmd_moving_linear(env, command_name, cmd_threshold).float()
 
 
+class gait_cycle_velocity_error(ManagerTermBase):
+    """整步态周期内的机身系速度误差；纯直行时额外约束持续的横向漂移。"""
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._steps = max(1, round(cfg.params["period"] / env.step_dt))
+        self._errors = torch.zeros(env.num_envs, self._steps, 2, device=env.device)
+        self._straight_steps = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+        self._index = 0
+
+    def reset(self, env_ids: Sequence[int] | None = None) -> None:
+        ids = slice(None) if env_ids is None else env_ids
+        self._errors[ids] = 0.0
+        self._straight_steps[ids] = 0
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        command_name: str,
+        period: float,
+        longitudinal_scale: float,
+        lateral_scale: float,
+    ) -> torch.Tensor:
+        cmd = env.command_manager.get_command(command_name)
+        self._errors[:, self._index] = _horizontal_velocity(env.scene["robot"]) - cmd[:, :2]
+        self._index = (self._index + 1) % self._steps
+        mean_error = self._errors.mean(dim=1)
+        moving = cmd[:, 0] != 0.0
+        straight = moving & (cmd[:, 1] == 0.0) & (cmd[:, 2] == 0.0)
+        self._straight_steps.copy_(torch.where(straight, (self._straight_steps + 1).clamp_max(self._steps), 0))
+        # 一个完整直行周期消除左右换脚的周期性侧摆；转入直行的窗口中不计旧的转弯运动。
+        normalized = torch.stack(
+            (mean_error[:, 0] / longitudinal_scale, mean_error[:, 1] / lateral_scale), dim=1
+        )
+        loss = torch.nn.functional.smooth_l1_loss(normalized, torch.zeros_like(normalized), reduction="none")
+        return moving * loss[:, 0] + (self._straight_steps == self._steps) * loss[:, 1]
+
+
 def ang_vel_z_error_l2(
     env: ManagerBasedRLEnv,
     command_name: str = "base_velocity",
 ) -> torch.Tensor:
     """偏航角速度跟踪二次误差惩罚,在任意误差区间均提供非饱和梯度。"""
     asset: Articulation = env.scene["robot"]
-    cmd_z = env.command_manager.get_command(command_name)[:, 2]
+    cmd_z = env.command_manager.get_term(command_name).policy_command()[:, 2]
     yaw_rate = asset.data.root_ang_vel_w[:, 2]
     return torch.square(yaw_rate - cmd_z)
+
+
+def track_command_yaw_rate_exp(env: ManagerBasedRLEnv, command_name: str, std: float) -> torch.Tensor:
+    """在世界竖直轴上跟踪策略收到的角速度，包括直行保向的修正量。"""
+    return torch.exp(-ang_vel_z_error_l2(env, command_name) / std**2)
+
+
+class straight_path_error(ManagerTermBase):
+    """在一次连续前进或后退中，用起点和进入直行时的航向定义世界系直线。"""
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._start_xy = torch.zeros(env.num_envs, 2, device=env.device)
+        self._previous_direction = torch.zeros(env.num_envs, device=env.device)
+
+    def reset(self, env_ids: Sequence[int] | None = None) -> None:
+        ids = slice(None) if env_ids is None else env_ids
+        self._previous_direction[ids] = 0.0
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        command_name: str,
+        heading_scale_rad: float,
+        lateral_scale_m: float,
+        sway_margin_m: float,
+    ) -> torch.Tensor:
+        term = env.command_manager.get_term(command_name)
+        robot = env.scene["robot"].data
+        direction = term.straight_direction
+        straight = direction != 0
+        continuing = straight & (direction == self._previous_direction)
+        xy = robot.root_link_pos_w[:, :2]
+        self._start_xy.copy_(torch.where(continuing[:, None], self._start_xy, xy))
+        self._previous_direction.copy_(direction)
+
+        heading = term.straight_heading
+        heading_error = wrap_to_pi(robot.heading_w - heading)
+        delta = xy - self._start_xy
+        lateral = -heading.sin() * delta[:, 0] + heading.cos() * delta[:, 1]
+        # 留出正常换脚侧摆空间；分别限制两个误差项，偏离很远时仍能奖励保向。
+        yaw_sq = (heading_error / heading_scale_rad).square()
+        lateral_sq = ((lateral.abs() - sway_margin_m).clamp_min(0.0) / lateral_scale_m).square()
+        return straight * (yaw_sq / (1.0 + yaw_sq) + lateral_sq / (1.0 + lateral_sq))
 
 
 def lateral_drift_l2(
@@ -805,8 +925,8 @@ def stand_still_joint_deviation_l1(
     env: ManagerBasedRLEnv,
     asset_cfg: SceneEntityCfg,
     command_name: str = "base_velocity",
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> torch.Tensor:
     """零指令站立时将 asset_cfg 选中的关节拉回默认站姿 (本机默认角为零)."""
     asset: Articulation = env.scene[asset_cfg.name]
@@ -819,8 +939,8 @@ def stand_still_joint_deviation_l1(
 def stand_still_base_motion_l2(
     env: ManagerBasedRLEnv,
     command_name: str = "base_velocity",
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> torch.Tensor:
     """站立时惩罚机体平移与三轴转动;走路、原地转向时不增加此约束。"""
     robot: Articulation = env.scene["robot"]
@@ -834,8 +954,8 @@ def stand_still_joint_vel_l2(
     env: ManagerBasedRLEnv,
     asset_cfg: SceneEntityCfg,
     command_name: str = "base_velocity",
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> torch.Tensor:
     """站立时抑制关节来回运动,补充只约束姿态偏差而不约束速度的回正项。"""
     robot: Articulation = env.scene[asset_cfg.name]
@@ -848,14 +968,14 @@ def hip_yaw_straight_deviation_l1(
     env: ManagerBasedRLEnv,
     asset_cfg: SceneEntityCfg,
     command_name: str = "base_velocity",
-    ang_threshold: float = 0.15,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> torch.Tensor:
     """直行/站立时约束 L1/R1 髋偏航接近 0 (不内外八字),转向时自动放开让机器人自由转脚。"""
     asset: Articulation = env.scene[asset_cfg.name]
     angle = asset.data.joint_pos[:, asset_cfg.joint_ids] - asset.data.default_joint_pos[:, asset_cfg.joint_ids]
     deviation = torch.sum(torch.abs(angle), dim=1)
     cmd_z = env.command_manager.get_command(command_name)[:, 2]
-    not_turning = torch.abs(cmd_z) < ang_threshold
+    not_turning = torch.abs(cmd_z) <= ang_threshold
     return deviation * not_turning.float()
 
 
@@ -879,8 +999,8 @@ class feet_foreaft_balance(ManagerTermBase):
         env: ManagerBasedRLEnv,
         command_name: str = "base_velocity",
         alpha: float = 0.04,
-        cmd_threshold: float = 0.05,
-        ang_threshold: float = 0.15,
+        cmd_threshold: float = LINEAR_DEADBAND,
+        ang_threshold: float = YAW_DEADBAND,
     ) -> torch.Tensor:
         robot: Articulation = env.scene["robot"]
         sole_w = _sole_world_pos(robot, self.foot_ids)
@@ -891,16 +1011,16 @@ class feet_foreaft_balance(ManagerTermBase):
         rx = quat_apply_inverse(q, rel_r)[:, 0]
         self.ema = (1.0 - alpha) * self.ema + alpha * (lx - rx)
         cmd = env.command_manager.get_command(command_name)
-        straight = (torch.norm(cmd[:, :2], dim=1) > cmd_threshold) & (torch.abs(cmd[:, 2]) < ang_threshold)
+        straight = (torch.norm(cmd[:, :2], dim=1) > cmd_threshold) & (torch.abs(cmd[:, 2]) <= ang_threshold)
         return torch.abs(self.ema) * straight.float()
 
 
 class feet_com_foreaft_centering(ManagerTermBase):
-    """抑制双脚整体向质心后方漂移的“后蹬式追步”步态，保证摆动脚落地越过质心前方。
+    """沿行进方向约束两脚的平均位置，避免双脚持续落在身体行进方向的后侧。
 
     整机质心在 FLU 系 x ≈ -0.0143 m，零位鞋底中心 x = +0.0202 m。
     model_7100 曾学出双脚平均 x ≈ -0.042 m（落后质心 28 mm），实机稍有滞后或 +2° 前倾即向前扑倒。
-    此处跟踪双脚平均前后位置 0.5*(lx + rx) 的指数滑动均值，仅当低于 min_center_x (-0.008 m) 时施以惩罚。
+    前进时沿用 min_center_x 下界，后退时围绕参考支撑中心对称使用上界。
     """
 
     def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
@@ -921,7 +1041,8 @@ class feet_com_foreaft_centering(ManagerTermBase):
         command_name: str = "base_velocity",
         alpha: float = 0.04,
         min_center_x: float = -0.008,
-        cmd_threshold: float = 0.05,
+        stride_center_x: float = 0.014,
+        cmd_threshold: float = LINEAR_DEADBAND,
     ) -> torch.Tensor:
         robot: Articulation = env.scene["robot"]
         sole_w = _sole_world_pos(robot, self.foot_ids)
@@ -930,8 +1051,10 @@ class feet_com_foreaft_centering(ManagerTermBase):
         rel_r = sole_w[:, 1, :] - robot.data.root_pos_w[:, :3]
         center_x = 0.5 * (quat_apply_inverse(q, rel_l)[:, 0] + quat_apply_inverse(q, rel_r)[:, 0])
         self.ema_center = (1.0 - alpha) * self.ema_center + alpha * center_x
-        moving_lin = _cmd_moving_linear(env, command_name, cmd_threshold)
-        return torch.clamp(min_center_x - self.ema_center, min=0.0) * moving_lin.float()
+        vx = env.command_manager.get_command(command_name)[:, 0]
+        center_along_motion = (self.ema_center - stride_center_x) * vx.sign()
+        margin = stride_center_x - min_center_x
+        return (-margin - center_along_motion).clamp_min(0.0) * (vx.abs() > cmd_threshold)
 
 
 class landing_overstep(ManagerTermBase):
@@ -962,7 +1085,7 @@ class landing_overstep(ManagerTermBase):
         target_overstep: float = 0.08,
         min_air_time: float = 0.12,
         min_travel: float = 0.04,
-        cmd_threshold: float = 0.05,
+        cmd_threshold: float = LINEAR_DEADBAND,
     ) -> torch.Tensor:
         asset: Articulation = env.scene[asset_cfg.name]
         contact = _contact_sensor(env, sensor_cfg)
@@ -1155,8 +1278,8 @@ def swing_phase_contact_penalty(
     period: float = 0.80,
     offset: float = 0.5,
     stance_ratio: float = 0.58,
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
     margin: float = 0.06,
 ) -> torch.Tensor:
     """惩罚“摆动中段触地”，在起脚与落脚两端各留 margin 相位缓冲窗，避免起摆首拍猛抽膝盖造成双峰顿挫。"""

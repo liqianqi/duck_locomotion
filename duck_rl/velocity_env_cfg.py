@@ -1,4 +1,4 @@
-"""URDF_DUCK (大海鸭) 前进 + 左右转向 Manager-Based RL 环境配置。"""
+"""URDF_DUCK (大海鸭) 前进、后退及左右转向 Manager-Based RL 环境配置。"""
 
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ import isaaclab_tasks.manager_based.locomotion.velocity.mdp as mdp
 
 from . import mdp as duck_mdp
 from .actions import MidSwingLiftJointPositionActionCfg
-from .commands import DuckVelocityCommandCfg
+from .command_limits import LINEAR_DEADBAND, MAX_FORWARD_SPEED, MAX_REVERSE_SPEED, MAX_YAW_RATE, YAW_DEADBAND
+from .commands import DuckVelocityCommandCfg, policy_velocity_command
 from .duck_cfg import DUCK_CFG, DUCK_JOINTS
 
 
@@ -34,6 +35,8 @@ STANCE_RATIO = 0.56
 STEP_HEIGHT_REF = 0.052
 CROUCH_DZ_REF = 0.014
 SWING_HEIGHT = 0.036
+IMU_DELAY_S_RANGE = (0.004, 0.028)
+ENCODER_DELAY_S_RANGE = (0.002, 0.020)
 
 
 @configclass
@@ -76,15 +79,15 @@ class DuckObservationsCfg:
 
     @configclass
     class PolicyCfg(ObsGroup):
-        velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
+        velocity_commands = ObsTerm(func=policy_velocity_command, params={"command_name": "base_velocity"})
         base_ang_vel = ObsTerm(
             func=cast(Any, duck_mdp.delayed_imu_ang_vel),
-            params={"delay_s_range": (0.004, 0.024), "jitter_s": 0.004},
+            params={"delay_s_range": IMU_DELAY_S_RANGE, "jitter_s": 0.004},
             noise=Unoise(n_min=-0.35, n_max=0.35),
         )
         projected_gravity = ObsTerm(
             func=cast(Any, duck_mdp.delayed_projected_gravity_imu),
-            params={"bias_max": 0.05, "delay_s_range": (0.004, 0.024), "jitter_s": 0.004},
+            params={"bias_max": 0.05, "delay_s_range": IMU_DELAY_S_RANGE, "jitter_s": 0.004},
             noise=Unoise(n_min=-0.03, n_max=0.03),
         )
         joint_pos = ObsTerm(
@@ -92,7 +95,7 @@ class DuckObservationsCfg:
             noise=Unoise(n_min=-0.015, n_max=0.015),
             params={
                 "asset_cfg": SceneEntityCfg("robot", joint_names=DUCK_JOINTS, preserve_order=True),
-                "delay_s_range": (0.002, 0.016),
+                "delay_s_range": ENCODER_DELAY_S_RANGE,
                 "jitter_s": 0.002,
             },
         )
@@ -101,12 +104,15 @@ class DuckObservationsCfg:
             noise=Unoise(n_min=-0.85, n_max=0.85),
             params={
                 "asset_cfg": SceneEntityCfg("robot", joint_names=DUCK_JOINTS, preserve_order=True),
-                "delay_s_range": (0.002, 0.016),
+                "delay_s_range": ENCODER_DELAY_S_RANGE,
                 "jitter_s": 0.002,
             },
         )
         actions = ObsTerm(func=mdp.last_action)
-        gait_phase = ObsTerm(func=cast(Any, duck_mdp.gait_phase), params={"period": GAIT_PERIOD, "offset": 0.5})
+        gait_phase = ObsTerm(
+            func=cast(Any, duck_mdp.gait_phase),
+            params={"period": GAIT_PERIOD, "offset": 0.5, "cmd_threshold": LINEAR_DEADBAND, "ang_threshold": YAW_DEADBAND},
+        )
 
         def __post_init__(self):
             self.enable_corruption = True
@@ -136,22 +142,22 @@ class DuckObservationsCfg:
 
 @configclass
 class DuckCommandsCfg:
-    """按键对应的四种状态：站立、纯直行、原地左/右转和行进中转弯。"""
+    """采样站立、向前或向后直行、原地转向及带前后速度的转弯。"""
 
     base_velocity = DuckVelocityCommandCfg(
         asset_name="robot",
         resampling_time_range=(8.0, 10.0),
         rel_standing_envs=0.18,
         rel_inplace_turn_envs=0.30,  # 非站立样本中的比例,总体约为 0.82 * 0.30
-        inplace_turn_speed=(0.25, 0.80),
-        rel_straight_envs=0.65,  # 余下的行进样本中，65% 持续给定 wz=0
+        inplace_turn_speed=(0.0, MAX_YAW_RATE),
+        rel_straight_envs=0.70,  # 行进样本中 70% 为纯直行，其余带转向
         rel_heading_envs=0.0,
         heading_command=False,
         debug_vis=True,
         ranges=mdp.UniformVelocityCommandCfg.Ranges(
-            lin_vel_x=(0.10, 0.38),
+            lin_vel_x=(-MAX_REVERSE_SPEED, MAX_FORWARD_SPEED),
             lin_vel_y=(0.0, 0.0),
-            ang_vel_z=(-0.80, 0.80),
+            ang_vel_z=(-MAX_YAW_RATE, MAX_YAW_RATE),
             heading=None,
         ),
     )
@@ -236,13 +242,18 @@ class DuckRewardsCfg:
         weight=5.0,
         params={"command_name": "base_velocity", "std": 0.18},
     )
-    forward_progress = RewTerm(
-        func=cast(Any, duck_mdp.forward_progress),
-        weight=1.5,
-        params={"command_name": "base_velocity", "cmd_threshold": 0.05},
+    gait_cycle_velocity_error = RewTerm(
+        func=cast(Any, duck_mdp.gait_cycle_velocity_error),
+        weight=-1.5,
+        params={
+            "command_name": "base_velocity",
+            "period": GAIT_PERIOD,
+            "longitudinal_scale": 0.075,
+            "lateral_scale": 0.025,
+        },
     )
     track_ang_vel_z_exp = RewTerm(
-        func=mdp.track_ang_vel_z_world_exp,
+        func=cast(Any, duck_mdp.track_command_yaw_rate_exp),
         weight=4.5,
         params={"command_name": "base_velocity", "std": 0.35},
     )
@@ -255,6 +266,16 @@ class DuckRewardsCfg:
         func=cast(Any, duck_mdp.lateral_drift_l2),
         weight=-0.50,
         params={"command_name": "base_velocity"},
+    )
+    straight_path_error = RewTerm(
+        func=cast(Any, duck_mdp.straight_path_error),
+        weight=-3.0,
+        params={
+            "command_name": "base_velocity",
+            "heading_scale_rad": math.radians(10.0),
+            "lateral_scale_m": 0.08,
+            "sway_margin_m": 0.025,
+        },
     )
 
     # ---- 核心 3: 机身俯仰防扑倒 + 相位耦合俏皮轻摆 (±4.6°) + 微屈膝标称高度 ----
@@ -288,8 +309,8 @@ class DuckRewardsCfg:
             "period": GAIT_PERIOD,
             "offset": 0.5,
             "stance_ratio": STANCE_RATIO,
-            "cmd_threshold": 0.05,
-            "ang_threshold": 0.15,
+            "cmd_threshold": LINEAR_DEADBAND,
+            "ang_threshold": YAW_DEADBAND,
         },
     )
     feet_air_time = RewTerm(
@@ -299,8 +320,8 @@ class DuckRewardsCfg:
             "command_name": "base_velocity",
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=["left_foot", "right_foot"], preserve_order=True),
             "threshold": 0.18,
-            "cmd_threshold": 0.05,
-            "ang_threshold": 0.15,
+            "cmd_threshold": LINEAR_DEADBAND,
+            "ang_threshold": YAW_DEADBAND,
         },
     )
     swing_sole_clearance = RewTerm(
@@ -331,6 +352,7 @@ class DuckRewardsCfg:
             "command_name": "base_velocity",
             "asset_cfg": SceneEntityCfg("robot", body_names=["left_foot", "right_foot"], preserve_order=True),
             "min_height": 0.028,
+            "reference_height": SWING_HEIGHT,
             "period": GAIT_PERIOD,
             "stance_ratio": STANCE_RATIO,
             "margin": 0.14,
@@ -366,7 +388,7 @@ class DuckRewardsCfg:
             "command_name": "base_velocity",
             "alpha": 0.06,
             "min_center_x": -0.005,
-            "cmd_threshold": 0.05,
+            "cmd_threshold": LINEAR_DEADBAND,
         },
     )
     foot_pitch_flat = RewTerm(
@@ -397,9 +419,11 @@ class DuckRewardsCfg:
         params={
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=["left_foot", "right_foot"], preserve_order=True),
             "asset_cfg": SceneEntityCfg("robot", body_names=["left_foot", "right_foot"], preserve_order=True),
-            "near_ground_m": 0.012,
-            "free_speed_m_s": 0.12,
+            "near_ground_m": 0.020,
+            "free_speed_m_s": 0.060,
+            "braking_accel_m_s2": 9.0,
             "force_thresh_n": 60.0,
+            "touchdown_window_s": 0.030,
         },
     )
 
@@ -410,8 +434,8 @@ class DuckRewardsCfg:
         params={
             "command_name": "base_velocity",
             "asset_cfg": SceneEntityCfg("robot", joint_names=DUCK_JOINTS, preserve_order=True),
-            "cmd_threshold": 0.05,
-            "ang_threshold": 0.15,
+            "cmd_threshold": LINEAR_DEADBAND,
+            "ang_threshold": YAW_DEADBAND,
         },
     )
     stand_still_hip_roll = RewTerm(
@@ -422,14 +446,14 @@ class DuckRewardsCfg:
             "asset_cfg": SceneEntityCfg(
                 "robot", joint_names=["dof_l2_joint_inv", "dof_r2_joint_inv"], preserve_order=True
             ),
-            "cmd_threshold": 0.05,
-            "ang_threshold": 0.15,
+            "cmd_threshold": LINEAR_DEADBAND,
+            "ang_threshold": YAW_DEADBAND,
         },
     )
     stand_still_base_motion = RewTerm(
         func=cast(Any, duck_mdp.stand_still_base_motion_l2),
         weight=-0.1,
-        params={"command_name": "base_velocity", "cmd_threshold": 0.05, "ang_threshold": 0.15},
+        params={"command_name": "base_velocity", "cmd_threshold": LINEAR_DEADBAND, "ang_threshold": YAW_DEADBAND},
     )
     stand_still_joint_vel = RewTerm(
         func=cast(Any, duck_mdp.stand_still_joint_vel_l2),
@@ -437,8 +461,8 @@ class DuckRewardsCfg:
         params={
             "command_name": "base_velocity",
             "asset_cfg": SceneEntityCfg("robot", joint_names=DUCK_JOINTS, preserve_order=True),
-            "cmd_threshold": 0.05,
-            "ang_threshold": 0.15,
+            "cmd_threshold": LINEAR_DEADBAND,
+            "ang_threshold": YAW_DEADBAND,
         },
     )
     hip_yaw_straight = RewTerm(
@@ -447,7 +471,7 @@ class DuckRewardsCfg:
         params={
             "command_name": "base_velocity",
             "asset_cfg": SceneEntityCfg("robot", joint_names=["dof_l1_joint_inv", "dof_r1_joint_inv"]),
-            "ang_threshold": 0.15,
+            "ang_threshold": YAW_DEADBAND,
         },
     )
     hip_roll_reg = RewTerm(
@@ -519,11 +543,21 @@ class DuckEventsCfg:
         func=cast(Any, mdp.randomize_rigid_body_material),
         mode="startup",
         params={
-            "asset_cfg": SceneEntityCfg("robot", body_names=".*"),
+            "asset_cfg": SceneEntityCfg("robot", body_names=["torso", ".*_hip_.*", ".*_thigh", ".*_shin"]),
             "static_friction_range": (0.65, 1.15),
             "dynamic_friction_range": (0.55, 1.00),
             "restitution_range": (0.0, 0.20),
             "num_buckets": 64,
+        },
+    )
+    # 地面摩擦系数为 1，乘法合成使每只鞋的采样值成为脚地接触摩擦系数。
+    foot_physics_material = EventTerm(
+        func=cast(Any, mdp.randomize_rigid_body_material),
+        mode="reset",
+        params={
+            **physics_material.params,
+            "asset_cfg": SceneEntityCfg("robot", body_names=["left_foot", "right_foot"]),
+            "make_consistent": True,
         },
     )
     actuator_gains = EventTerm(
@@ -532,7 +566,7 @@ class DuckEventsCfg:
         params={
             "asset_cfg": SceneEntityCfg("robot", joint_names=".*"),
             "stiffness_distribution_params": (0.85, 1.15),
-            "damping_distribution_params": (0.85, 1.25),
+            "damping_distribution_params": (0.85, 1.15),
             "operation": "scale",
             "distribution": "uniform",
         },
@@ -637,6 +671,13 @@ class DuckRLFlatEnvCfg_PLAY(DuckRLFlatEnvCfg):
                 _act.torque_lag_hz_range = None  # pyright: ignore[reportAttributeAccessIssue]
                 _act.cmd_delay_s_range = (0.010, 0.010)  # pyright: ignore[reportAttributeAccessIssue]
                 _act.cmd_jitter_s = 0.0  # pyright: ignore[reportAttributeAccessIssue]
+        # 同一块平地上的两只鞋使用相同的标称材料；训练时仍逐脚、逐回合随机化。
+        shoe = self.events.foot_physics_material
+        shoe.mode = "startup"
+        for prop in ("static_friction_range", "dynamic_friction_range", "restitution_range"):
+            nominal = sum(shoe.params[prop]) / 2
+            shoe.params[prop] = (nominal, nominal)
+        shoe.params["num_buckets"] = 1
         self.events.actuator_gains = None  # pyright: ignore[reportAttributeAccessIssue]
         self.commands.base_velocity.rel_standing_envs = 0.0
         self.commands.base_velocity.rel_inplace_turn_envs = 0.0

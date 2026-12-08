@@ -26,6 +26,7 @@ from isaaclab.envs.mdp.actions.joint_actions import JointPositionAction
 from isaaclab.utils import configclass
 
 from .mdp import _cmd_moving, swing_height_profile, update_substep_sensor_buffer
+from .reference_gait import InteractiveGaitClock
 
 
 class SmoothedJointPositionAction(JointPositionAction):
@@ -154,7 +155,7 @@ class DeltaJointPositionAction(JointPositionAction):
 
 @configclass
 class DeltaJointPositionActionCfg(JointPositionActionCfg):
-    """``DeltaJointPositionAction`` 的配置。scale 是每策略步的增量缩放（rad/step）。"""
+    """``DeltaJointPositionAction`` 的配置。scale 是每策略步的增量缩放 (rad/step)。"""
 
     class_type: type = DeltaJointPositionAction
 
@@ -226,13 +227,13 @@ class TrajectoryPriorJointPositionActionCfg(SmoothedJointPositionActionCfg):
 class MidSwingLiftJointPositionAction(SmoothedJointPositionAction):
     """绝对关节位置目标 + 镜像对称摆动中段小幅抬膝助力 + 一阶低通 + 停步平滑 + 动作延迟。
 
-    只在“有速度指令 + 处于摆动相中段”时给膝关节一个平滑的小幅抬高（0.15 rad ≈ 8.6°）：
+    只在“有速度指令 + 处于摆动相中段”时给膝关节一个平滑的小幅抬高 (0.15 rad ≈ 8.6°):
       - 左膝 (dof_l4_joint_inv, +Y 轴在旋转后使脚底向上): +boost * lift_l
       - 右膝 (dof_r4_joint_inv, 轴向与左腿相反):           -boost * lift_r
     与部署端 RL_INFER/src/main.cpp 严格对齐：
-      1) ActionManager.action 保持未滤波 raw action（供 last_action 观测与平滑惩罚使用）；
-      2) 对 raw action 做一阶低通 alpha 滤波后乘 scale + offset，再叠加镜像抬膝助力；
-      3) 松键停步时用 stop_blend_s (默认 0.12 s) 三次 Hermite 曲线平滑过渡到站立目标；
+      1) ActionManager.action 保持未滤波 raw action(供 last_action 观测与平滑惩罚使用);
+      2) 对 raw action 做一阶低通 alpha 滤波后乘 scale + offset, 再叠加镜像抬膝助力;
+      3) 松键停步时用 stop_blend_s (默认 0.12 s) 三次 Hermite 曲线平滑过渡到站立目标。
       4) 最终目标经 delay_steps_range 整数步延迟缓冲后下发给物理引擎。
     """
 
@@ -240,6 +241,7 @@ class MidSwingLiftJointPositionAction(SmoothedJointPositionAction):
 
     def __init__(self, cfg: "MidSwingLiftJointPositionActionCfg", env):
         super().__init__(cfg, env)
+        self.interactive_gait_clock: InteractiveGaitClock | None = None
         names = list(self._joint_names)
         self._left_knee = [i for i, n in enumerate(names) if "l4" in n.lower()]
         self._right_knee = [i for i, n in enumerate(names) if "r4" in n.lower()]
@@ -279,8 +281,12 @@ class MidSwingLiftJointPositionAction(SmoothedJointPositionAction):
 
         # 3) 镜像对称摆动中段抬膝助力（左膝 +boost，右膝 -boost）
         env = self._env
-        t = env.episode_length_buf.float() * env.step_dt
-        phase = torch.remainder(t, self._period) / self._period
+        clock = self.interactive_gait_clock
+        if clock is None:
+            t = env.episode_length_buf.float() * env.step_dt
+            phase = torch.remainder(t, self._period) / self._period
+        else:
+            phase = clock.phase
         left = phase
         right = torch.remainder(phase + 0.5, 1.0)
 
@@ -291,7 +297,7 @@ class MidSwingLiftJointPositionAction(SmoothedJointPositionAction):
             return torch.exp(-0.5 * ((x - 0.5) / self._window) ** 2)
 
         moving_bool = _cmd_moving(env, "base_velocity")
-        moving = moving_bool.float()
+        moving = moving_bool.float() if clock is None else clock.amplitude
         lift_l = moving * window(swing01(left))
         lift_r = moving * window(swing01(right))
         for i in self._left_knee:
@@ -301,7 +307,7 @@ class MidSwingLiftJointPositionAction(SmoothedJointPositionAction):
 
         target = torch.max(torch.min(target, self._limits[:, :, 1]), self._limits[:, :, 0])
 
-        # 4) 停步平滑过渡：松键瞬间从上一拍实际目标平滑过渡到站立策略目标，防止悬空腿砸地
+        # 4) 停步平滑过渡: 松键瞬间从上一拍实际目标平滑过渡到站立策略目标, 防止悬空腿砸地
         if self._stop_steps > 0:
             stopping = self._was_moving & ~moving_bool
             self._stop_anchor.copy_(torch.where(stopping[:, None], self._last_target, self._stop_anchor))

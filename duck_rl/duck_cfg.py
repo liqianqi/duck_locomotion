@@ -40,6 +40,9 @@ DUCK_JOINTS = [
 LEFT_SOLE_OFFSET = (-0.0200, 0.02225, -0.0500)
 RIGHT_SOLE_OFFSET = (-0.0200, -0.02225, -0.0500)
 
+# CAN 下行基础延迟，按 2 ms 物理子步采样；每策略拍另有 ±2 ms 抖动。
+CMD_DELAY_S_RANGE = (0.004, 0.022)
+
 DUCK_CFG = ArticulationCfg(
     spawn=sim_utils.UrdfFileCfg(
         asset_path=_DUCK_URDF_PATH,
@@ -84,7 +87,7 @@ DUCK_CFG = ArticulationCfg(
             viscous_friction=0.04,
             torque_lag_hz=85.0,
             torque_lag_hz_range=(55.0, 135.0),
-            cmd_delay_s_range=(0.004, 0.018),
+            cmd_delay_s_range=CMD_DELAY_S_RANGE,
             cmd_jitter_s=0.002,
             lag_substeps=2,
             lag_dt=0.001,
@@ -102,7 +105,7 @@ DUCK_CFG = ArticulationCfg(
             viscous_friction=0.06,
             torque_lag_hz=85.0,
             torque_lag_hz_range=(55.0, 135.0),
-            cmd_delay_s_range=(0.004, 0.018),
+            cmd_delay_s_range=CMD_DELAY_S_RANGE,
             cmd_jitter_s=0.002,
             lag_substeps=2,
             lag_dt=0.001,
@@ -120,7 +123,7 @@ DUCK_CFG = ArticulationCfg(
             viscous_friction=0.02,
             torque_lag_hz=85.0,
             torque_lag_hz_range=(55.0, 135.0),
-            cmd_delay_s_range=(0.004, 0.018),
+            cmd_delay_s_range=CMD_DELAY_S_RANGE,
             cmd_jitter_s=0.002,
             lag_substeps=2,
             lag_dt=0.001,

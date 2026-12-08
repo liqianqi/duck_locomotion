@@ -16,6 +16,8 @@ from __future__ import annotations
 import math
 import torch
 
+from .command_limits import LINEAR_DEADBAND, YAW_DEADBAND
+
 # ---- URDF 精确连杆几何常量 (m) ----
 # 在旧根系 (+x_old = -X_FLU, +y_old = -Y_FLU, +z_old = +Z_FLU) 下的左腿参数:
 _ROOT_TO_ORIGIN_X_OLD = -0.0002
@@ -39,6 +41,58 @@ _DIR45_ZERO = math.atan2(_L4_TO_L5_X_OLD, -_L4_TO_L5_Z_OLD)  # -pi/4
 # 关节安全软限位 (rad)
 _JOINT_LOWER = (-0.33, -0.32, -0.75, -1.00, -1.50, -0.33, -0.32, -0.75, -1.00, -0.58)
 _JOINT_UPPER = (+0.33, +0.32, +0.75, +1.00, +0.58, +0.33, +0.32, +0.75, +1.00, +1.50)
+
+
+def gait_amplitude(cmd: torch.Tensor) -> torch.Tensor:
+    """在小指令下缩小步高和重心侧移，达到 0.12 m/s 或 0.35 rad/s 后使用完整步态。"""
+    translation = torch.linalg.vector_norm(cmd[:, :2], dim=1) / 0.12
+    rotation = cmd[:, 2].abs() / 0.35
+    return torch.maximum(translation, rotation).clamp(max=1.0)
+
+
+class InteractiveGaitClock:
+    """键盘起停时从双支撑相位进入步态，短暂停顿保留原有换脚节律。"""
+
+    def __init__(self, period: float, step_dt: float, num_envs: int, device: str):
+        self._phase_step = step_dt / period
+        self._amplitude_step = min(1.0, step_dt / 0.20)
+        self._pause_steps = round(0.40 / step_dt)
+        self.phase = torch.zeros(num_envs, device=device)
+        self.amplitude = torch.zeros_like(self.phase)
+        self._idle_steps = torch.full_like(self.phase, self._pause_steps + 1, dtype=torch.long)
+
+    def advance(self, moving: torch.Tensor, reset: torch.Tensor) -> torch.Tensor:
+        idle = torch.where(reset, self._pause_steps + 1, self._idle_steps)
+        starting = moving & (idle > self._pause_steps)
+        self.phase = torch.where(starting, 0.0, (self.phase + self._phase_step).remainder(1.0))
+        amplitude = torch.where(reset, 0.0, self.amplitude)
+        self.amplitude = amplitude + (moving.float() - amplitude).clamp(-self._amplitude_step, self._amplitude_step)
+        self._idle_steps = torch.where(moving, 0, (idle + 1).clamp_max(self._pause_steps + 1))
+        angle = (2.0 * math.pi) * self.phase
+        return torch.stack((angle.sin(), angle.cos()), dim=1) * self.amplitude[:, None]
+
+
+def swing_lift_profile(swing_progress: torch.Tensor) -> torch.Tensor:
+    """水平坐标系下的归一化鞋底高度，由平滑的分段垂向速度积分得到。"""
+    u = swing_progress.clamp(0.0, 1.0)
+    # 前 40% 摆动时间抬脚；从地面到最高点参数化两段，下降段按时间逆向读取。
+    rising = u < 0.40
+    s = torch.where(rising, u / 0.40, (1.0 - u) / 0.60)
+    # 下降段由最高点加速 20%、匀速 5%、制动 75%，在到达地面前逐渐降速。
+    rise_ramp = torch.full_like(u, 0.30)
+    ground_ramp = torch.where(rising, rise_ramp, 0.75)
+    apex_ramp = torch.where(rising, rise_ramp, 0.20)
+    total_area = 1.0 - 0.5 * (ground_ramp + apex_ramp)
+
+    # 速度由 smoothstep(x) = 3x² - 2x³ 在零和巡航速度间过渡；
+    # 对速度积分并按总面积归一化，使峰值为 1，各连接点的速度和加速度连续。
+    x = (s / ground_ramp).clamp(0.0, 1.0)
+    y = ((1.0 - s) / apex_ramp).clamp(0.0, 1.0)
+    from_ground = ground_ramp * x.pow(3) * (1.0 - 0.5 * x)
+    to_apex = apex_ramp * y.pow(3) * (1.0 - 0.5 * y)
+    distance = torch.where(s < ground_ramp, from_ground, s - 0.5 * ground_ramp)
+    distance = torch.where(s > 1.0 - apex_ramp, total_area - to_apex, distance)
+    return distance / total_area
 
 
 def solve_leg_ik_flu(
@@ -122,45 +176,43 @@ def compute_bdx_reference_gait(
     sway_y: float = 0.016,
     sway_roll: float = 0.07,
     stride_center_x: float = 0.014,
-    cmd_threshold: float = 0.05,
-    ang_threshold: float = 0.15,
+    cmd_threshold: float = LINEAR_DEADBAND,
+    ang_threshold: float = YAW_DEADBAND,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """生成 BDX / Microduck 风格的双足俏皮快频步态参考。
+    """由速度指令和步态相位生成关节角、机身系鞋底位置及机身横滚参考。
 
-    特点:
-      1. 快步频 (默认 0.56s ≈ 1.8 Hz, 每秒 ~3.6 步) + 适度低抬脚 (2.8 cm)，告别慢动作高抬腿正步；
-      2. 前后对称摆腿 (以 x=+14 mm 为中心前后对称跨步)，让大腿 L3/R3 真正向前迈出；
-      3. 微屈膝柔顺站姿 (crouch 8 mm) + 世界系重心转移与 ±4.0° 俏皮机身横滚严格经 R_x(-roll_ref)
-         耦合至机身系，使单腿支撑鞋底水平贴地、摆动脚世界系抬高精确为 step_height，且 L2/R2 远离限位。
+    落脚制动作用在水平航向系的垂向。支撑期保留前进、转向及机身侧摆补偿的
+    相对运动，关节速度由完整足端轨迹的逆解决定。
     """
     vx = cmd[:, 0]
     wz = cmd[:, 2]
     moving = ((torch.norm(cmd[:, :2], dim=1) > cmd_threshold) | (torch.abs(wz) > ang_threshold)).float()
 
+    amplitude = gait_amplitude(cmd) * moving
     phase_l = torch.remainder(phase_left, 1.0)
     phase_r = torch.remainder(phase_l + 0.5, 1.0)
 
     t_stance = stance_ratio * period
-    # 步长与单步转角（限制在关节舒适可达区内）
-    step_len = (vx * t_stance).clamp(-0.085, 0.105) * moving
-    step_yaw = (wz * t_stance).clamp(-0.26, 0.26) * moving
+    # 有符号步长：后退时支撑脚相对机身向前推，摆动脚向后落。
+    step_len = (vx * t_stance).clamp(-0.085, 0.120) * moving
+    step_yaw = (wz * t_stance).clamp(-0.45, 0.45) * moving
 
     # 相位对齐左单腿支撑中点 (center = stance_ratio / 2):
     # 在 ph_l = center 时左脚单腿支撑，世界系下机身向左侧 (+Y) 重心转移并微微左倾 (roll_ref < 0)
     center = 0.5 * stance_ratio
     cos_wave = torch.cos(2.0 * math.pi * (phase_l - center))
-    body_sway_y = (sway_y * cos_wave) * moving  # >0 表示机身世界系向左 (+Y) 移
-    roll_ref = (-sway_roll * cos_wave) * moving
+    body_sway_y = (sway_y * cos_wave) * amplitude  # >0 表示机身世界系向左 (+Y) 移
+    roll_ref = (-sway_roll * cos_wave) * amplitude
     c_r = torch.cos(roll_ref)
     s_r = torch.sin(roll_ref)
 
-    z_stand = -0.205563 + crouch_dz * moving
+    z_stand = -0.205563 + crouch_dz * amplitude
 
     def _leg_foot_target(ph: torch.Tensor, nom_y: float) -> tuple[torch.Tensor, torch.Tensor]:
         in_stance = ph < stance_ratio
         u_st = (ph / stance_ratio).clamp(0.0, 1.0)
         u_sw = ((ph - stance_ratio) / (1.0 - stance_ratio)).clamp(0.0, 1.0)
-        lift = 0.5 * (1.0 - torch.cos(2.0 * math.pi * u_sw))
+        lift = swing_lift_profile(u_sw)
 
         # 前后对称摆动: 支撑期从 +0.5*L 匀速推到 -0.5*L; 摆动期用三次 Hermite 从 -0.5*L 迈向 +0.5*L,
         # 起落脚两端切向速度等于支撑期速度 (相对地面速度为零), 消除支撑/摆动切换处的参考速度阶跃。
@@ -179,7 +231,7 @@ def compute_bdx_reference_gait(
         fyaw = torch.where(in_stance, yaw_st, yaw_sw)
 
         # 静止时回到精确 URDF 零位 (+0.0202, ±0.10275, -0.205563)
-        x_base = 0.0202 + (stride_center_x - 0.0202) * moving
+        x_base = 0.0202 + (stride_center_x - 0.0202) * amplitude
         x_w = x_base + dx
         y_w = nom_y - body_sway_y
         # 绕航向 Z 轴附加转向引起的落脚圆弧切向位移 (水平航向系)
@@ -187,7 +239,7 @@ def compute_bdx_reference_gait(
         s_y = torch.sin(fyaw)
         x_yaw = c_y * x_w - s_y * y_w
         y_yaw = s_y * x_w + c_y * y_w
-        z_yaw = z_stand + torch.where(in_stance, torch.zeros_like(lift), step_height * lift) * moving
+        z_yaw = z_stand + torch.where(in_stance, torch.zeros_like(lift), step_height * lift) * amplitude
 
         # 由水平航向系经 R_x(-roll_ref) 旋转至带横滚的机身 FLU 系:
         # p_b = R_x(roll_ref)^T @ p_yaw -> y_b = c_r*y + s_r*z, z_b = -s_r*y + c_r*z
