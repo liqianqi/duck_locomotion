@@ -27,12 +27,3 @@ events.out.tfevents.*
 *.pt
 *.pth
 *.ckpt
-
-# 保留 README 续训示例使用的基线权重及其配置
-!/logs/rsl_rl/
-!/logs/rsl_rl/duck_v4_measured_locomotion/
-!/logs/rsl_rl/duck_v4_measured_locomotion/2026-12-07_18-42-34/
-!/logs/rsl_rl/duck_v4_measured_locomotion/2026-12-07_18-42-34/model_449.pt
-!/logs/rsl_rl/duck_v4_measured_locomotion/2026-12-07_18-42-34/params/
-!/logs/rsl_rl/duck_v4_measured_locomotion/2026-12-07_18-42-34/params/agent.yaml
-!/logs/rsl_rl/duck_v4_measured_locomotion/2026-12-07_18-42-34/params/env.yaml
