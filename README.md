@@ -9,12 +9,12 @@ source /home/ubuntu/isaacsim_venv/bin/activate
 
 ## 训练
 
-从零训练 450 轮：
+从零训练 2600 轮（前 700 轮自动课程爬坡，第 700~2600 轮全权重精炼）：
 
 ```bash
-python train.py --task Isaac-Velocity-Flat-Duck-Train-v0 \
-  --num_envs 4096 --max_iterations 450 --seed 42 \
-  --run_name standalone_scratch --headless
+python -u train.py --task Isaac-Velocity-Flat-Duck-Train-v0 \
+  --num_envs 4096 --max_iterations 2600 --seed 42 \
+  --run_name from_scratch_curriculum --headless
 ```
 
 当前实机使用的 `model_2244.pt` 分两段续训得到。第一段从 `model_1046.pt` 训练 900 轮，保存为 `model_1945.pt`。

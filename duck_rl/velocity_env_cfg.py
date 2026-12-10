@@ -8,6 +8,7 @@ from typing import Any, cast
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -622,7 +623,21 @@ class DuckEventsCfg:
 
 @configclass
 class DuckCurriculumCfg:
-    pass
+    """从零训练自动爬坡课程：第 700 轮起精炼期 (progress=1.0) 所有权重、高斯参数、指令与延迟均 100% 恢复为本文件定义值。"""
+
+    from_scratch = CurrTerm(
+        func=cast(Any, duck_mdp.from_scratch_curriculum),
+        params={
+            "steps_per_iter": 24,
+            "lift_full_iter": 180,
+            "cmd_start_iter": 80,
+            "cmd_end_iter": 380,
+            "delay_start_iter": 150,
+            "delay_end_iter": 550,
+            "reg_start_iter": 180,
+            "reg_end_iter": 700,
+        },
+    )
 
 
 @configclass
@@ -654,6 +669,7 @@ class DuckRLFlatEnvCfg_PLAY(DuckRLFlatEnvCfg):
         super().__post_init__()
         self.scene.num_envs = 16
         self.scene.env_spacing = 1.5
+        self.curriculum.from_scratch = None  # pyright: ignore[reportAttributeAccessIssue]
         self.observations.policy.enable_corruption = False
         self.observations.policy.base_ang_vel.params["delay_s_range"] = (0.010, 0.010)
         self.observations.policy.base_ang_vel.params["jitter_s"] = 0.0

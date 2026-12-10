@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Sequence
 from functools import lru_cache
 
@@ -19,7 +20,7 @@ import torch
 
 from isaaclab.assets import Articulation
 from isaaclab.envs import ManagerBasedRLEnv
-from isaaclab.managers import ManagerTermBase, ObservationTermCfg, RewardTermCfg, SceneEntityCfg
+from isaaclab.managers import CurriculumTermCfg, ManagerTermBase, ObservationTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.sensors import ContactSensor
 from isaaclab.utils.math import quat_apply, quat_apply_inverse, wrap_to_pi, yaw_quat
 
@@ -1419,3 +1420,230 @@ def waddle_orientation_l2(
     # pitch=0 -> g_x=0; roll=roll_ref -> g_y = -sin(roll_ref)
     gy_ref = -torch.sin(roll_ref)
     return pitch_weight * torch.square(g_b[:, 0]) + roll_weight * torch.square(g_b[:, 1] - gy_ref)
+
+
+class from_scratch_curriculum(ManagerTermBase):
+    """从零训练三段自动爬坡课程：消除高探索噪声下的平滑/冲击惩罚爆炸与高斯平尾滑步局部最优，并在精炼期 100% 逐位还原原配置全部参数。
+
+    1. 起步破局期 (0~180 轮):
+       - 将动作平滑、力矩变化率与落地冲击等随探索噪声二次爆炸的惩罚设为温和初值，避免前 50 轮主动摔死；
+       - 保留 50%->100% 的高抬脚净空与防擦地约束，同时把鞋底三维模仿高斯宽度放宽至 5.8 cm (z_weight=1.0)，
+         使 5.2 cm 目标步高在地面 z=0 处恰好位于高斯最大梯度拐点，让纯零先验网络直接学出真单腿高抬脚；
+    2. 全向指令与延迟爬坡期 (80~700 轮):
+       - 80~380 轮放开完整后退 (-0.25 m/s) 与快速转向 (±1.40 rad/s) 指令，并将鞋底模仿高斯收紧回原值 (std=0.032, z_weight=3.0)；
+       - 150~550 轮线性放开全链路异步 IMU / 编码器 / CAN 下行延迟与传感器噪声；
+       - 180~700 轮按 p^1.5 平滑拉满软着陆缓冲、侧摆/力矩平滑与直线里程计纠偏权重；
+    3. 纯精炼期 (700~2600 轮，共 1900 轮): 所有奖励惩罚权重及参数、指令范围、噪声与延迟 100% 逐位等于原配置定义值。
+    """
+
+    _LIFT_INIT_SCALES: dict[str, float] = {
+        "swing_sole_clearance": 0.50,
+        "mid_swing_foot_drag": 0.50,
+    }
+    _REG_INIT_SCALES: dict[str, float] = {
+        "action_rate_l2": 0.025,
+        "action_jerk_l2": 0.005,
+        "foot_landing_impact": 0.01,
+        "dof_torques_l2": 0.04,
+        "dof_torque_rate_l2": 0.04,
+        "dof_acc_l2": 0.33,
+        "joint_high_frequency": 0.30,
+        "feet_slide": 0.30,
+        "imitation_joint_l2": 0.40,
+        "straight_path_error": 0.05,
+        "gait_cycle_velocity_error": 0.15,
+    }
+
+    def __init__(self, cfg: CurriculumTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._bypass = "--resume" in sys.argv
+        self._last_applied_iter = -1
+        self._progress = 1.0 if self._bypass else 0.0
+
+        # 1) 快照全部目标奖励权重及鞋底高斯参数，保证精炼期 100% 逐位还原 velocity_env_cfg.py 中的定义
+        active_rew = set(env.reward_manager.active_terms)
+        self._lift_targets: dict[str, tuple[float, float]] = {}
+        for name, s0 in self._LIFT_INIT_SCALES.items():
+            if name in active_rew:
+                self._lift_targets[name] = (s0, float(env.reward_manager.get_term_cfg(name).weight))
+        self._reg_targets: dict[str, tuple[float, float]] = {}
+        for name, s0 in self._REG_INIT_SCALES.items():
+            if name in active_rew:
+                self._reg_targets[name] = (s0, float(env.reward_manager.get_term_cfg(name).weight))
+
+        self._sole_imitation_cfg: RewardTermCfg | None = None
+        self._target_sole_std: float = 0.032
+        self._target_sole_zw: float = 3.0
+        if "imitation_sole_pos" in active_rew:
+            scfg = env.reward_manager.get_term_cfg("imitation_sole_pos")
+            if "std" in scfg.params and "z_weight" in scfg.params:
+                self._sole_imitation_cfg = scfg
+                self._target_sole_std = float(scfg.params["std"])
+                self._target_sole_zw = float(scfg.params["z_weight"])
+
+        # 2) 快照速度指令范围
+        cmd_cfg = env.command_manager.get_term("base_velocity").cfg
+        self._cmd_cfg = cmd_cfg
+        self._target_lin_x = (float(cmd_cfg.ranges.lin_vel_x[0]), float(cmd_cfg.ranges.lin_vel_x[1]))
+        self._target_ang_z = (float(cmd_cfg.ranges.ang_vel_z[0]), float(cmd_cfg.ranges.ang_vel_z[1]))
+        self._target_inplace = (float(cmd_cfg.inplace_turn_speed[0]), float(cmd_cfg.inplace_turn_speed[1]))
+
+        # 3) 快照策略侧异步观测延迟、偏置与噪声
+        self._obs_targets: list[tuple[str, ObservationTermCfg, dict[str, object], tuple[float, float] | None]] = []
+        if "policy" in env.observation_manager._group_obs_term_names:
+            names = env.observation_manager._group_obs_term_names["policy"]
+            cfgs = env.observation_manager._group_obs_term_cfgs["policy"]
+            for tname, tcfg in zip(names, cfgs):
+                saved_params: dict[str, object] = {}
+                if "delay_s_range" in tcfg.params:
+                    dr = tcfg.params["delay_s_range"]
+                    saved_params["delay_s_range"] = (float(dr[0]), float(dr[1]))
+                if "jitter_s" in tcfg.params:
+                    saved_params["jitter_s"] = float(tcfg.params["jitter_s"])
+                if "bias_max" in tcfg.params:
+                    saved_params["bias_max"] = float(tcfg.params["bias_max"])
+                saved_noise: tuple[float, float] | None = None
+                if tcfg.noise is not None and hasattr(tcfg.noise, "n_min") and hasattr(tcfg.noise, "n_max"):
+                    saved_noise = (float(tcfg.noise.n_min), float(tcfg.noise.n_max))
+                if saved_params or saved_noise is not None:
+                    self._obs_targets.append((tname, tcfg, saved_params, saved_noise))
+
+        # 4) 快照执行器 CAN 下行延迟与力矩环带宽随机化
+        self._act_targets: list[tuple[object, int, int, int, tuple[float, float] | None, float]] = []
+        robot: Articulation = env.scene["robot"]
+        for act in robot.actuators.values():
+            if hasattr(act, "_delay_lo") and hasattr(act, "_delay_hi"):
+                hz_rng = tuple(act._lag_hz_range) if act._lag_hz_range is not None else None
+                self._act_targets.append(
+                    (act, int(act._delay_lo), int(act._delay_hi), int(act._jitter_steps), hz_rng, float(act._lag_hz))
+                )
+
+    @staticmethod
+    def _lerp(a: float, b: float, t: float) -> float:
+        return a + (b - a) * t
+
+    @staticmethod
+    def _ramp(it: int, start_it: int, end_it: int) -> float:
+        if it <= start_it:
+            return 0.0
+        if it >= end_it:
+            return 1.0
+        return (it - start_it) / max(1.0, float(end_it - start_it))
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        env_ids: Sequence[int] | slice,
+        steps_per_iter: int = 24,
+        lift_full_iter: int = 180,
+        cmd_start_iter: int = 80,
+        cmd_end_iter: int = 380,
+        delay_start_iter: int = 150,
+        delay_end_iter: int = 550,
+        reg_start_iter: int = 180,
+        reg_end_iter: int = 700,
+    ) -> float:
+        if self._bypass:
+            return 1.0
+
+        iteration = int(env.common_step_counter) // max(1, int(steps_per_iter))
+        if iteration == self._last_applied_iter:
+            return self._progress
+        self._last_applied_iter = iteration
+
+        lift_p = self._ramp(iteration, 0, lift_full_iter)
+        cmd_p = self._ramp(iteration, cmd_start_iter, cmd_end_iter)
+        delay_p = self._ramp(iteration, delay_start_iter, delay_end_iter)
+        lin_reg = self._ramp(iteration, reg_start_iter, reg_end_iter)
+        reg_p = 1.0 if lin_reg >= 1.0 else (lin_reg**1.5)
+
+        # 1) 鞋底三维模仿高斯从宽捕获域 (std=0.058, z_weight=1.0) 平滑收紧回原值 (std=0.032, z_weight=3.0)
+        if self._sole_imitation_cfg is not None:
+            if cmd_p >= 1.0:
+                self._sole_imitation_cfg.params["std"] = self._target_sole_std
+                self._sole_imitation_cfg.params["z_weight"] = self._target_sole_zw
+            else:
+                self._sole_imitation_cfg.params["std"] = self._lerp(
+                    max(0.058, self._target_sole_std), self._target_sole_std, cmd_p
+                )
+                self._sole_imitation_cfg.params["z_weight"] = self._lerp(1.0, self._target_sole_zw, cmd_p)
+
+        # 2) 更新抬脚净空与平滑/冲击/力矩正则权重 (到达 1.0 时直接写回精确原值)
+        for name, (s0, target_w) in self._lift_targets.items():
+            tcfg = env.reward_manager.get_term_cfg(name)
+            tcfg.weight = target_w if lift_p >= 1.0 else target_w * self._lerp(s0, 1.0, lift_p)
+
+        for name, (s0, target_w) in self._reg_targets.items():
+            tcfg = env.reward_manager.get_term_cfg(name)
+            tcfg.weight = target_w if reg_p >= 1.0 else target_w * self._lerp(s0, 1.0, reg_p)
+
+        # 3) 更新速度指令空间
+        if cmd_p >= 1.0:
+            self._cmd_cfg.ranges.lin_vel_x = self._target_lin_x
+            self._cmd_cfg.ranges.ang_vel_z = self._target_ang_z
+            self._cmd_cfg.inplace_turn_speed = self._target_inplace
+        else:
+            start_lx = (max(0.08, self._target_lin_x[0]), min(0.35, self._target_lin_x[1]))
+            start_az = (max(-0.80, self._target_ang_z[0]), min(0.80, self._target_ang_z[1]))
+            start_ip = (min(0.20, self._target_inplace[1]), min(0.80, self._target_inplace[1]))
+            self._cmd_cfg.ranges.lin_vel_x = (
+                self._lerp(start_lx[0], self._target_lin_x[0], cmd_p),
+                self._lerp(start_lx[1], self._target_lin_x[1], cmd_p),
+            )
+            self._cmd_cfg.ranges.ang_vel_z = (
+                self._lerp(start_az[0], self._target_ang_z[0], cmd_p),
+                self._lerp(start_az[1], self._target_ang_z[1], cmd_p),
+            )
+            self._cmd_cfg.inplace_turn_speed = (
+                self._lerp(start_ip[0], self._target_inplace[0], cmd_p),
+                self._lerp(start_ip[1], self._target_inplace[1], cmd_p),
+            )
+
+        # 4) 更新观测延迟与传感器噪声
+        for tname, tcfg, saved_params, saved_noise in self._obs_targets:
+            if delay_p >= 1.0:
+                for k, v in saved_params.items():
+                    tcfg.params[k] = v
+                if saved_noise is not None and tcfg.noise is not None:
+                    tcfg.noise.n_min = saved_noise[0]  # type: ignore[attr-defined]
+                    tcfg.noise.n_max = saved_noise[1]  # type: ignore[attr-defined]
+            else:
+                if "delay_s_range" in saved_params:
+                    tgt_lo, tgt_hi = saved_params["delay_s_range"]  # type: ignore[misc]
+                    init_hi = min(0.004 if "joint" not in tname else 0.002, tgt_hi)
+                    tcfg.params["delay_s_range"] = (
+                        self._lerp(0.0, tgt_lo, delay_p),
+                        self._lerp(init_hi, tgt_hi, delay_p),
+                    )
+                if "jitter_s" in saved_params:
+                    tcfg.params["jitter_s"] = self._lerp(0.0, float(saved_params["jitter_s"]), delay_p)  # type: ignore[arg-type]
+                if "bias_max" in saved_params:
+                    tb = float(saved_params["bias_max"])  # type: ignore[arg-type]
+                    tcfg.params["bias_max"] = self._lerp(0.20 * tb, tb, delay_p)
+                if saved_noise is not None and tcfg.noise is not None:
+                    ns = self._lerp(0.40, 1.0, delay_p)
+                    tcfg.noise.n_min = saved_noise[0] * ns  # type: ignore[attr-defined]
+                    tcfg.noise.n_max = saved_noise[1] * ns  # type: ignore[attr-defined]
+
+        # 5) 更新执行器 CAN 下行延迟与力矩环带宽随机区间
+        for act, tgt_lo, tgt_hi, tgt_jit, tgt_hz_rng, nom_hz in self._act_targets:
+            if delay_p >= 1.0:
+                act._delay_lo = tgt_lo  # type: ignore[attr-defined]
+                act._delay_hi = tgt_hi  # type: ignore[attr-defined]
+                act._jitter_steps = tgt_jit  # type: ignore[attr-defined]
+                act._lag_hz_range = tgt_hz_rng  # type: ignore[attr-defined]
+            else:
+                init_hi = min(1, tgt_hi)
+                act._delay_lo = round(self._lerp(0.0, float(tgt_lo), delay_p))  # type: ignore[attr-defined]
+                act._delay_hi = max(act._delay_lo, round(self._lerp(float(init_hi), float(tgt_hi), delay_p)))  # type: ignore[attr-defined]
+                act._jitter_steps = round(self._lerp(0.0, float(tgt_jit), delay_p))  # type: ignore[attr-defined]
+                if tgt_hz_rng is not None:
+                    start_hz_lo = max(tgt_hz_rng[0], nom_hz - 10.0)
+                    start_hz_hi = min(tgt_hz_rng[1], nom_hz + 10.0)
+                    act._lag_hz_range = (  # type: ignore[attr-defined]
+                        self._lerp(start_hz_lo, tgt_hz_rng[0], delay_p),
+                        self._lerp(start_hz_hi, tgt_hz_rng[1], delay_p),
+                    )
+
+        self._progress = float(reg_p)
+        return self._progress

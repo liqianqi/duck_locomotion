@@ -13,7 +13,7 @@ from .symmetry import augment_left_right
 class DuckRLFlatPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     """Runner 级参数: BDX / Microduck 同款 50 Hz 策略 (step_dt = 0.020 s)。"""
     num_steps_per_env = 24     # 0.48 s per update @50 Hz
-    max_iterations = 2000
+    max_iterations = 2600
     save_interval = 100
     experiment_name = "duck_v4_measured_locomotion"
     actor = RslRlMLPModelCfg(
